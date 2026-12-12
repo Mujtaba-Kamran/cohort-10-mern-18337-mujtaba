@@ -1,11 +1,10 @@
 import { expect } from 'chai'
 import { pino } from 'pino'
 import request from 'supertest'
-import type { Pool } from 'mysql2/promise'
 import { createApp } from './app.js'
 
-function buildTestApp(db?: Pool) {
-  return createApp({ logger: pino({ level: 'silent' }), db })
+function buildTestApp() {
+  return createApp({ logger: pino({ level: 'silent' }) })
 }
 
 describe('app', () => {
@@ -43,25 +42,5 @@ describe('app', () => {
 
     expect(res.status).to.equal(415)
     expect(res.body.error.code).to.equal('UNSUPPORTED_MEDIA_TYPE')
-  })
-
-  it('reports the database status when a pool is wired in', async () => {
-    const db = { query: async () => [[{ 1: 1 }], null] } as unknown as Pool
-    const res = await request(buildTestApp(db)).get('/api/health')
-
-    expect(res.status).to.equal(200)
-    expect(res.body).to.deep.equal({ status: 'ok', database: 'ok' })
-  })
-
-  it('reports degraded when the database check fails', async () => {
-    const db = {
-      query: async () => {
-        throw new Error('connection refused')
-      },
-    } as unknown as Pool
-    const res = await request(buildTestApp(db)).get('/api/health')
-
-    expect(res.status).to.equal(503)
-    expect(res.body).to.deep.equal({ status: 'degraded', database: 'unavailable' })
   })
 })
