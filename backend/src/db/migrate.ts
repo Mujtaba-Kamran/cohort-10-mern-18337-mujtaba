@@ -20,6 +20,7 @@ export async function runMigrations(config: DbConfig): Promise<string[]> {
     database: config.database,
     multipleStatements: true,
     charset: 'utf8mb4',
+    allowPublicKeyRetrieval: true,
   })
 
   try {

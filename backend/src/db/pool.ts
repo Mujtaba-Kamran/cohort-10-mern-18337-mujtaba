@@ -20,5 +20,8 @@ export function createDbPool(config: DbConfig): Pool {
     charset: 'utf8mb4',
     timezone: 'Z',
     decimalNumbers: true,
+    // mysql 8 asks for the rsa public key over plaintext on first connect,
+    // which mysql2 refuses unless this is set. fine for local development.
+    allowPublicKeyRetrieval: true,
   })
 }
