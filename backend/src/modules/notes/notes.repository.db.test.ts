@@ -68,17 +68,22 @@ runDbTests('notes repository', () => {
   })
 
   it('lists notes newest first with pagination and a total', async () => {
-    const first = await notes.create(sampleNote({ title: 'first' }))
-    await notes.create(sampleNote({ title: 'second' }))
-    await notes.create(sampleNote({ title: 'third' }))
+    const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+    const oldest = await notes.create(sampleNote({ title: 'oldest' }))
+    await pause(15)
+    const middle = await notes.create(sampleNote({ title: 'middle' }))
+    await pause(15)
+    const newest = await notes.create(sampleNote({ title: 'newest' }))
 
     const page1 = await notes.list(userId, { status: 'all', page: 1, limit: 2 })
     expect(page1.total).to.equal(3)
     expect(page1.items).to.have.length(2)
-    expect(page1.items[0]?.id).to.equal(first.id)
+    expect(page1.items[0]?.id).to.equal(newest.id)
+    expect(page1.items[1]?.id).to.equal(middle.id)
 
     const page2 = await notes.list(userId, { status: 'all', page: 2, limit: 2 })
     expect(page2.items).to.have.length(1)
+    expect(page2.items[0]?.id).to.equal(oldest.id)
   })
 
   it('filters the list by status', async () => {

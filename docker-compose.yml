@@ -22,8 +22,6 @@ services:
       MYSQL_DATABASE: notes_app_test
       MYSQL_USER: notes_app
       MYSQL_PASSWORD: notes_app
-    volumes:
-      - mysql-test-data:/var/lib/mysql
     tmpfs:
       - /var/lib/mysql
 
