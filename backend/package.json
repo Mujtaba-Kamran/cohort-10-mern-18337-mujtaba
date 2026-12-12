@@ -14,7 +14,9 @@
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit",
     "test": "mocha",
-    "test:coverage": "c8 --reporter=lcov --reporter=text mocha"
+    "test:integration": "RUN_DB_TESTS=1 mocha --config .mocharc.integration.json",
+    "test:coverage": "c8 --reporter=lcov --reporter=text mocha",
+    "db:migrate": "tsx src/db/migrate-cli.ts"
   },
   "dependencies": {
     "dotenv": "^18.0.10",
