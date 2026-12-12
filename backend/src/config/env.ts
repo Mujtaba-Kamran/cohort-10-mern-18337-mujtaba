@@ -5,6 +5,11 @@ const envSchema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('debug'),
   CLIENT_ORIGIN: z.url().default('http://localhost:5173'),
+  DB_HOST: z.string().min(1).default('127.0.0.1'),
+  DB_PORT: z.coerce.number().int().positive().default(3306),
+  DB_USER: z.string().min(1).default('notes_app'),
+  DB_PASSWORD: z.string().default('notes_app'),
+  DB_NAME: z.string().min(1).default('notes_app'),
 })
 
 export type Env = z.infer<typeof envSchema>
