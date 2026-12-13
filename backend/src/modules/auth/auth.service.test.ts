@@ -1,0 +1,189 @@
+import { expect } from 'chai'
+import { pino } from 'pino'
+import { AuthService } from './auth.service.js'
+import type { AuthServiceDeps } from './auth.service.js'
+import type { NewRefreshToken, RefreshTokenRecord } from './refresh-tokens.repository.js'
+import type { NewUser, UserRecord } from './users.repository.js'
+import { AuthenticationError, ConflictError } from '../../common/errors.js'
+
+class FakeUsers {
+  private readonly rows = new Map<string, UserRecord>()
+
+  async create(user: NewUser): Promise<UserRecord> {
+    const record: UserRecord = { ...user, createdAt: new Date(), updatedAt: new Date() }
+    this.rows.set(record.id, record)
+    return record
+  }
+
+  async findById(id: string): Promise<UserRecord | null> {
+    return this.rows.get(id) ?? null
+  }
+
+  async findByEmail(email: string): Promise<UserRecord | null> {
+    for (const record of this.rows.values()) {
+      if (record.email === email) {
+        return record
+      }
+    }
+    return null
+  }
+}
+
+class FakeRefreshTokens {
+  private readonly rows = new Map<string, RefreshTokenRecord>()
+
+  async create(token: NewRefreshToken): Promise<void> {
+    this.rows.set(token.tokenHash, {
+      id: token.id,
+      userId: token.userId,
+      tokenHash: token.tokenHash,
+      expiresAt: token.expiresAt,
+      revokedAt: null,
+      createdAt: new Date(),
+    })
+  }
+
+  async findByTokenHash(tokenHash: string): Promise<RefreshTokenRecord | null> {
+    return this.rows.get(tokenHash) ?? null
+  }
+
+  async revokeById(id: string): Promise<void> {
+    for (const record of this.rows.values()) {
+      if (record.id === id) {
+        record.revokedAt = new Date()
+      }
+    }
+  }
+
+  async revokeAllForUser(userId: string): Promise<number> {
+    let count = 0
+    for (const record of this.rows.values()) {
+      if (record.userId === userId && record.revokedAt === null) {
+        record.revokedAt = new Date()
+        count += 1
+      }
+    }
+    return count
+  }
+
+  async deleteExpiredForUser(): Promise<void> {
+    // nothing expires inside these tests
+  }
+}
+
+describe('auth service', () => {
+  let users: FakeUsers
+  let refreshTokens: FakeRefreshTokens
+  let service: AuthService
+
+  beforeEach(() => {
+    users = new FakeUsers()
+    refreshTokens = new FakeRefreshTokens()
+    const deps: AuthServiceDeps = {
+      users: users as unknown as AuthServiceDeps['users'],
+      refreshTokens: refreshTokens as unknown as AuthServiceDeps['refreshTokens'],
+      accessToken: { secret: 'a'.repeat(40), ttl: '15m' },
+      refreshTokenTtlDays: 7,
+      bcryptCost: 4,
+      logger: pino({ level: 'silent' }),
+    }
+    service = new AuthService(deps)
+  })
+
+  const sampleSignUp = { name: 'Amina Khan', email: 'Amina@Example.com', password: 'long enough password' }
+
+  async function signUpAndLogIn() {
+    await service.signUp(sampleSignUp)
+    return await service.logIn({ email: 'amina@example.com', password: 'long enough password' })
+  }
+
+  it('signs up with a hashed password and a normalized email', async () => {
+    const result = await service.signUp(sampleSignUp)
+
+    expect(result.user.email).to.equal('amina@example.com')
+    expect(result.accessToken).to.be.a('string').with.length.greaterThan(20)
+    expect(result.refreshToken).to.be.a('string').with.length(64)
+
+    const stored = await users.findByEmail('amina@example.com')
+    expect(stored?.passwordHash).to.not.equal('long enough password')
+    expect(stored?.passwordHash?.startsWith('$2')).to.equal(true)
+  })
+
+  it('rejects a duplicate email with a conflict', async () => {
+    await service.signUp(sampleSignUp)
+
+    try {
+      await service.signUp(sampleSignUp)
+      throw new Error('expected a conflict')
+    } catch (err) {
+      expect(err).to.be.instanceOf(ConflictError)
+    }
+  })
+
+  it('logs in with valid credentials', async () => {
+    await service.signUp(sampleSignUp)
+    const result = await service.logIn({ email: 'amina@example.com', password: 'long enough password' })
+
+    expect(result.user.email).to.equal('amina@example.com')
+    expect(result.refreshToken).to.have.length(64)
+  })
+
+  it('answers wrong password and unknown email with the same message', async () => {
+    await service.signUp(sampleSignUp)
+
+    const wrongPassword = await service
+      .logIn({ email: 'amina@example.com', password: 'nope' })
+      .catch((err: unknown) => err)
+    const unknownEmail = await service
+      .logIn({ email: 'nobody@example.com', password: 'nope' })
+      .catch((err: unknown) => err)
+
+    expect(wrongPassword).to.be.instanceOf(AuthenticationError)
+    expect(unknownEmail).to.be.instanceOf(AuthenticationError)
+    expect((wrongPassword as Error).message).to.equal((unknownEmail as Error).message)
+  })
+
+  it('rotates the refresh token on refresh', async () => {
+    const login = await signUpAndLogIn()
+    const oldRefreshToken = login.refreshToken
+
+    const refreshed = await service.refresh(oldRefreshToken)
+
+    expect(refreshed.refreshToken).to.not.equal(oldRefreshToken)
+    const oldRecord = await refreshTokens.findByTokenHash(oldRefreshToken)
+    expect(oldRecord?.revokedAt).to.not.equal(null)
+  })
+
+  it('revokes the whole family when a rotated token is replayed', async () => {
+    const login = await signUpAndLogIn()
+    const oldRefreshToken = login.refreshToken
+    const secondLogin = await service.refresh(oldRefreshToken)
+
+    try {
+      await service.refresh(oldRefreshToken)
+      throw new Error('expected token reuse to fail')
+    } catch (err) {
+      expect(err).to.be.instanceOf(AuthenticationError)
+    }
+
+    const replay = await service.refresh(secondLogin.refreshToken).catch((err: unknown) => err)
+    expect(replay).to.be.instanceOf(AuthenticationError)
+    expect((replay as Error).message).to.equal('session no longer valid')
+  })
+
+  it('logs out by revoking the refresh token', async () => {
+    const login = await signUpAndLogIn()
+
+    await service.logOut(login.refreshToken)
+    const reuse = await service.refresh(login.refreshToken).catch((err: unknown) => err)
+
+    expect(reuse).to.be.instanceOf(AuthenticationError)
+  })
+
+  it('returns the profile for the authenticated user', async () => {
+    const login = await signUpAndLogIn()
+    const profile = await service.me(login.user.id)
+
+    expect(profile.email).to.equal('amina@example.com')
+  })
+})
