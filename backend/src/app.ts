@@ -3,6 +3,7 @@ import express, { type Express } from 'express'
 import { pinoHttp } from 'pino-http'
 import helmet from 'helmet'
 import cors from 'cors'
+import cookieParser from 'cookie-parser'
 import type { Pool } from 'mysql2/promise'
 import type { Logger } from './common/logger.js'
 import { errorHandler, notFoundHandler } from './common/error-middleware.js'
@@ -49,6 +50,7 @@ export function createApp(deps: CreateAppDeps): Express {
     }),
   )
   app.use(express.json({ limit: '2mb' }))
+  app.use(cookieParser())
 
   if (deps.auth) {
     const limiters = createRateLimiters({

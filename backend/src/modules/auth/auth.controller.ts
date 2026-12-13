@@ -28,9 +28,13 @@ export function createAuthController(deps: AuthControllerDeps): AuthController {
     maxAge: deps.refreshTokenTtlDays * 86_400_000,
   }
 
-  function sendAuthResult(res: Response, result: { user: unknown; accessToken: string; refreshToken: string }): void {
+  function sendAuthResult(
+    res: Response,
+    result: { user: unknown; accessToken: string; refreshToken: string },
+    status = 200,
+  ): void {
     res.cookie(REFRESH_COOKIE, result.refreshToken, cookieOptions)
-    res.status(200).json({ user: result.user, accessToken: result.accessToken })
+    res.status(status).json({ user: result.user, accessToken: result.accessToken })
   }
 
   function readRefreshToken(req: Request): string | undefined {
@@ -41,8 +45,7 @@ export function createAuthController(deps: AuthControllerDeps): AuthController {
   return {
     signUp: async (req, res): Promise<void> => {
       const result = await deps.service.signUp(req.body as { name: string; email: string; password: string })
-      res.status(201)
-      sendAuthResult(res, result)
+      sendAuthResult(res, result, 201)
     },
 
     logIn: async (req, res): Promise<void> => {

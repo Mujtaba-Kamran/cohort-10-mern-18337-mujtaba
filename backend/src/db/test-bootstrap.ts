@@ -25,6 +25,7 @@ export async function prepareTestDatabase(): Promise<Pool> {
     port: config.port,
     user: config.user,
     password: config.password,
+    allowPublicKeyRetrieval: true,
   })
   await setup.query(`CREATE DATABASE IF NOT EXISTS \`${config.database}\``)
   await setup.end()
