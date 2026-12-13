@@ -10,6 +10,17 @@ const envSchema = z.object({
   DB_USER: z.string().min(1).default('notes_app'),
   DB_PASSWORD: z.string().default('notes_app'),
   DB_NAME: z.string().min(1).default('notes_app'),
+  // checked again at server start, so the database cli can run without it
+  JWT_ACCESS_SECRET: z.string().min(32).optional(),
+  ACCESS_TOKEN_TTL: z.string().min(2).default('15m'),
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(7),
+  BCRYPT_COST: z.coerce.number().int().min(4).max(15).default(12),
+  COOKIE_SECURE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  RATE_LIMIT_AUTH_MAX: z.coerce.number().int().positive().default(10),
+  RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
 })
 
 export type Env = z.infer<typeof envSchema>
