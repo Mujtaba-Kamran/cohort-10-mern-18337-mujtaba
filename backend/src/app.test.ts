@@ -50,7 +50,7 @@ describe('app', () => {
     expect(res.status).to.equal(404)
     expect(res.body.error.code).to.equal('NOT_FOUND')
     expect(res.body.error.message).to.include('/api/nope')
-    expect(res.body.error.requestId).to.be.a('string')
+    expect(typeof res.body.error.requestId).to.equal('string')
   })
 
   it('returns a validation error envelope for malformed json', async () => {

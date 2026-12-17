@@ -101,8 +101,9 @@ describe('auth service', () => {
     const result = await service.signUp(sampleSignUp)
 
     expect(result.user.email).to.equal('amina@example.com')
-    expect(result.accessToken).to.be.a('string').with.length.greaterThan(20)
-    expect(result.refreshToken).to.be.a('string').with.length(64)
+    expect(typeof result.accessToken).to.equal('string')
+    expect(result.accessToken.length).to.be.greaterThan(20)
+    expect(result.refreshToken.length).to.equal(64)
 
     const stored = await users.findByEmail('amina@example.com')
     expect(stored?.passwordHash).to.not.equal('long enough password')

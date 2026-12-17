@@ -35,7 +35,7 @@ runDbTests('users repository', () => {
   it('creates a user and reads it back by id and email', async () => {
     const created = await users.create(sampleUser())
 
-    expect(created.id).to.be.a('string')
+    expect(typeof created.id).to.equal('string')
     expect(created.email).to.equal('amina@example.com')
     expect(created.name).to.equal('Amina Khan')
 

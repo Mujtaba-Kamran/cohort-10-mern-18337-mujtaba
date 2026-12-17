@@ -62,7 +62,7 @@ runDbTests('auth api', () => {
 
     expect(res.status).to.equal(201)
     expect(res.body.user.email).to.equal('amina@example.com')
-    expect(res.body.accessToken).to.be.a('string')
+    expect(typeof res.body.accessToken).to.equal('string')
     const cookie = extractRefreshCookie(res)
     expect(cookie).to.include('HttpOnly')
     expect(cookie).to.include('SameSite=Strict')
@@ -93,7 +93,7 @@ runDbTests('auth api', () => {
     })
 
     expect(login.status).to.equal(200)
-    expect(login.body.accessToken).to.be.a('string')
+    expect(typeof login.body.accessToken).to.equal('string')
 
     const me = await request(app)
       .get('/api/auth/me')
@@ -121,7 +121,7 @@ runDbTests('auth api', () => {
     const refreshed = await request(app).post('/api/auth/refresh').set('Cookie', `refresh_token=${firstRefreshToken}`)
 
     expect(refreshed.status).to.equal(200)
-    expect(refreshed.body.accessToken).to.be.a('string')
+    expect(typeof refreshed.body.accessToken).to.equal('string')
     const secondRefreshToken = refreshCookieValue(refreshed)
     expect(secondRefreshToken).to.not.equal(firstRefreshToken)
   })
