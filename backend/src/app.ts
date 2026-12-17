@@ -14,6 +14,10 @@ import { createAuthController } from './modules/auth/auth.controller.js'
 import { createAuthRouter } from './modules/auth/auth.routes.js'
 import { UsersRepository } from './modules/auth/users.repository.js'
 import { RefreshTokensRepository } from './modules/auth/refresh-tokens.repository.js'
+import { NotesRepository } from './modules/notes/notes.repository.js'
+import { NotesService } from './modules/notes/notes.service.js'
+import { createNotesController } from './modules/notes/notes.controller.js'
+import { createNotesRouter } from './modules/notes/notes.routes.js'
 
 export interface AuthAppConfig {
   secret: string
@@ -74,6 +78,18 @@ export function createApp(deps: CreateAppDeps): Express {
     })
     const requireAuth = createRequireAuth(deps.auth.secret)
     app.use('/api/auth', createAuthRouter({ controller, requireAuth, authLimiter: limiters.authLimiter }))
+
+    const notesService = new NotesService({
+      notes: new NotesRepository(deps.db),
+      logger: deps.logger,
+    })
+    app.use(
+      '/api/notes',
+      createNotesRouter({
+        controller: createNotesController({ service: notesService }),
+        requireAuth,
+      }),
+    )
   }
 
   app.get('/api/health', async (_req, res) => {

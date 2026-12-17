@@ -1,4 +1,5 @@
 import type { Pool, RowDataPacket } from 'mysql2/promise'
+import type { NoteDocument } from './content.js'
 
 export type NoteStatus = 'active' | 'archived'
 
@@ -6,7 +7,7 @@ export interface NewNote {
   id: string
   userId: string
   title: string
-  content: Record<string, unknown>
+  content: NoteDocument
   contentText: string
   tags: string[]
   status: NoteStatus
@@ -15,7 +16,7 @@ export interface NewNote {
 
 export interface NotePatch {
   title?: string
-  content?: Record<string, unknown>
+  content?: NoteDocument
   contentText?: string
   tags?: string[]
   status?: NoteStatus
@@ -26,7 +27,7 @@ export interface NoteRecord {
   id: string
   userId: string
   title: string
-  content: Record<string, unknown>
+  content: NoteDocument
   contentText: string
   tags: string[]
   status: NoteStatus
@@ -50,7 +51,7 @@ interface NoteRow extends RowDataPacket {
   id: string
   user_id: string
   title: string
-  content: Record<string, unknown>
+  content: NoteDocument
   content_text: string
   tags: string[]
   status: string
