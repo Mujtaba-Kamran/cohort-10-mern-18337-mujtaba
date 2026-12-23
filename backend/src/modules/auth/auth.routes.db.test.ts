@@ -7,7 +7,7 @@ import { prepareTestDatabase, resetTables } from '../../db/test-bootstrap.js'
 import { createDbPool } from '../../db/pool.js'
 import { createApp } from '../../app.js'
 import { testDbConfigFromEnv } from '../../db/test-bootstrap.js'
-import { signAccessToken } from './tokens.js'
+import { hashRefreshToken, signAccessToken } from './tokens.js'
 
 const runDbTests = process.env.RUN_DB_TESTS === '1' ? describe : describe.skip
 
@@ -168,11 +168,36 @@ runDbTests('auth api', () => {
     expect(secondRefreshToken).to.not.equal(firstRefreshToken)
   })
 
-  it('rejects replaying a rotated refresh token', async () => {
+  it('lets two tabs refresh with the same cookie at once', async () => {
+    const signup = await request(app).post('/api/auth/signup').send(signUpBody)
+    const cookie = refreshCookieValue(signup)
+
+    const firstTab = await request(app).post('/api/auth/refresh').set('Cookie', `refresh_token=${cookie}`)
+    const secondTab = await request(app).post('/api/auth/refresh').set('Cookie', `refresh_token=${cookie}`)
+
+    expect(firstTab.status).to.equal(200)
+    expect(secondTab.status, JSON.stringify(secondTab.body)).to.equal(200)
+
+    // both tabs hold a session that still works
+    for (const tab of [firstTab, secondTab]) {
+      const again = await request(app)
+        .post('/api/auth/refresh')
+        .set('Cookie', `refresh_token=${refreshCookieValue(tab)}`)
+      expect(again.status).to.equal(200)
+    }
+  })
+
+  it('rejects a rotated cookie that is replayed long after', async () => {
     const signup = await request(app).post('/api/auth/signup').send(signUpBody)
     const firstRefreshToken = refreshCookieValue(signup)
 
     await request(app).post('/api/auth/refresh').set('Cookie', `refresh_token=${firstRefreshToken}`)
+
+    // move the rotation well into the past, past the window for a second tab
+    await pool.execute(
+      'UPDATE refresh_tokens SET revoked_at = DATE_SUB(revoked_at, INTERVAL 20 SECOND) WHERE token_hash = ?',
+      [hashRefreshToken(firstRefreshToken)],
+    )
     const replay = await request(app).post('/api/auth/refresh').set('Cookie', `refresh_token=${firstRefreshToken}`)
 
     expect(replay.status).to.equal(401)

@@ -61,18 +61,25 @@ export class RefreshTokensRepository {
     return row ? toRecord(row) : null
   }
 
-  async revokeById(id: string): Promise<void> {
-    await this.pool.execute(
-      'UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP(3) WHERE id = ? AND revoked_at IS NULL',
-      [id],
-    )
+  // rotation is the only thing that revokes a token. a revoked row is kept so a
+  // replay can be told apart from an unknown cookie. the time comes from the app
+  // rather than the database clock, so the two are never compared across machines
+  async markRotated(id: string, rotatedAt: Date): Promise<void> {
+    await this.pool.execute('UPDATE refresh_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL', [
+      rotatedAt,
+      id,
+    ])
   }
 
-  async revokeAllForUser(userId: string): Promise<number> {
-    const [result] = await this.pool.execute(
-      'UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP(3) WHERE user_id = ? AND revoked_at IS NULL',
-      [userId],
-    )
+  // logging out removes the row, so that cookie comes back as unknown and can
+  // never be mistaken for a token that was merely rotated
+  async deleteById(id: string): Promise<void> {
+    await this.pool.execute('DELETE FROM refresh_tokens WHERE id = ?', [id])
+  }
+
+  // used when a cookie has leaked. every session of the user is removed
+  async deleteAllForUser(userId: string): Promise<number> {
+    const [result] = await this.pool.execute('DELETE FROM refresh_tokens WHERE user_id = ?', [userId])
     return (result as { affectedRows?: number }).affectedRows ?? 0
   }
 

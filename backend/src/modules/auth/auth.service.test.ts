@@ -47,19 +47,27 @@ class FakeRefreshTokens {
     return this.rows.get(tokenHash) ?? null
   }
 
-  async revokeById(id: string): Promise<void> {
+  async markRotated(id: string, rotatedAt: Date): Promise<void> {
     for (const record of this.rows.values()) {
       if (record.id === id) {
-        record.revokedAt = new Date()
+        record.revokedAt = rotatedAt
       }
     }
   }
 
-  async revokeAllForUser(userId: string): Promise<number> {
+  async deleteById(id: string): Promise<void> {
+    for (const [key, record] of this.rows) {
+      if (record.id === id) {
+        this.rows.delete(key)
+      }
+    }
+  }
+
+  async deleteAllForUser(userId: string): Promise<number> {
     let count = 0
-    for (const record of this.rows.values()) {
-      if (record.userId === userId && record.revokedAt === null) {
-        record.revokedAt = new Date()
+    for (const [key, record] of this.rows) {
+      if (record.userId === userId) {
+        this.rows.delete(key)
         count += 1
       }
     }
@@ -75,10 +83,12 @@ describe('auth service', () => {
   let users: FakeUsers
   let refreshTokens: FakeRefreshTokens
   let service: AuthService
+  let clock: { now: number }
 
   beforeEach(() => {
     users = new FakeUsers()
     refreshTokens = new FakeRefreshTokens()
+    clock = { now: Date.now() }
     const deps: AuthServiceDeps = {
       users: users as unknown as AuthServiceDeps['users'],
       refreshTokens: refreshTokens as unknown as AuthServiceDeps['refreshTokens'],
@@ -86,6 +96,7 @@ describe('auth service', () => {
       refreshTokenTtlDays: 7,
       bcryptCost: 4,
       logger: pino({ level: 'silent' }),
+      now: () => clock.now,
     }
     service = new AuthService(deps)
   })
@@ -154,10 +165,26 @@ describe('auth service', () => {
     expect(oldRecord?.revokedAt).to.not.equal(null)
   })
 
-  it('revokes the whole family when a rotated token is replayed', async () => {
+  it('lets a second tab refresh with a cookie that was just rotated', async () => {
+    const login = await signUpAndLogIn()
+    const firstTab = await service.refresh(login.refreshToken)
+
+    // both tabs sent the same cookie because they loaded at the same moment
+    const secondTab = await service.refresh(login.refreshToken)
+
+    expect(secondTab.refreshToken).to.not.equal(firstTab.refreshToken)
+    // and both tabs keep a working session afterwards
+    expect((await service.refresh(firstTab.refreshToken)).accessToken.length).to.be.greaterThan(20)
+    expect((await service.refresh(secondTab.refreshToken)).accessToken.length).to.be.greaterThan(20)
+  })
+
+  it('revokes the whole family when a rotated token is replayed long after', async () => {
     const login = await signUpAndLogIn()
     const oldRefreshToken = login.refreshToken
     const secondLogin = await service.refresh(oldRefreshToken)
+
+    // well past the window in which a replay counts as a second tab
+    clock.now += 60_000
 
     try {
       await service.refresh(oldRefreshToken)
@@ -171,7 +198,7 @@ describe('auth service', () => {
     expect((replay as Error).message).to.equal('session no longer valid')
   })
 
-  it('logs out by revoking the refresh token', async () => {
+  it('logs out for good, a logged out cookie is refused at once', async () => {
     const login = await signUpAndLogIn()
 
     await service.logOut(login.refreshToken)

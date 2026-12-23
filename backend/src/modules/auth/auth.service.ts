@@ -43,7 +43,14 @@ export interface AuthServiceDeps {
   refreshTokenTtlDays: number
   bcryptCost: number
   logger: Logger
+  // the current time, replaceable in tests
+  now?: () => number
 }
+
+// a cookie that was just rotated and is sent again within this window is a
+// second tab restoring its session at the same moment, not a stolen cookie.
+// a replay later than this is treated as theft and ends every session of the user
+const REUSE_GRACE_MS = 10_000
 
 function toPublicUser(user: UserRecord): PublicUser {
   return {
@@ -110,13 +117,19 @@ export class AuthService {
     }
 
     if (stored.revokedAt) {
-      // a rotated token being replayed means the cookie leaked, kill the family
-      const revoked = await this.deps.refreshTokens.revokeAllForUser(stored.userId)
-      this.deps.logger.warn({ userId: stored.userId, revoked }, 'auth.refresh_reuse_detected')
-      throw new AuthenticationError('session no longer valid', 'TOKEN_INVALID')
+      const sinceRevoked = this.now() - stored.revokedAt.getTime()
+      if (sinceRevoked >= REUSE_GRACE_MS) {
+        // a rotated token replayed long after it was replaced is a leaked cookie
+        // so every session of this user is removed
+        const removed = await this.deps.refreshTokens.deleteAllForUser(stored.userId)
+        this.deps.logger.warn({ userId: stored.userId, removed, sinceRevoked }, 'auth.refresh_reuse_detected')
+        throw new AuthenticationError('session no longer valid', 'TOKEN_INVALID')
+      }
+      // inside the window this is a second tab, so it simply gets its own pair
+      this.deps.logger.info({ userId: stored.userId, sinceRevoked }, 'auth.refresh_overlap')
     }
 
-    if (stored.expiresAt.getTime() < Date.now()) {
+    if (stored.expiresAt.getTime() < this.now()) {
       throw new AuthenticationError('the session has expired, log in again', 'TOKEN_EXPIRED')
     }
 
@@ -125,7 +138,7 @@ export class AuthService {
       throw new AuthenticationError('account no longer exists')
     }
 
-    await this.deps.refreshTokens.revokeById(stored.id)
+    await this.deps.refreshTokens.markRotated(stored.id, new Date(this.now()))
     await this.deps.refreshTokens.deleteExpiredForUser(user.id)
     const result = await this.issueTokens(user)
     this.deps.logger.info({ userId: user.id }, 'auth.refresh')
@@ -140,7 +153,8 @@ export class AuthService {
     if (!stored || stored.revokedAt) {
       return
     }
-    await this.deps.refreshTokens.revokeById(stored.id)
+    // the row is removed rather than revoked, so a logged out cookie is gone for good
+    await this.deps.refreshTokens.deleteById(stored.id)
     this.deps.logger.info({ userId: stored.userId }, 'auth.logout')
   }
 
@@ -152,6 +166,10 @@ export class AuthService {
     return toPublicUser(user)
   }
 
+  private now(): number {
+    return (this.deps.now ?? Date.now)()
+  }
+
   private async issueTokens(user: UserRecord): Promise<AuthResult> {
     const accessToken = signAccessToken(user.id, this.deps.accessToken)
     const refreshToken = generateRefreshToken()
@@ -159,7 +177,7 @@ export class AuthService {
       id: randomUUID(),
       userId: user.id,
       tokenHash: hashRefreshToken(refreshToken),
-      expiresAt: new Date(Date.now() + this.deps.refreshTokenTtlDays * 86_400_000),
+      expiresAt: new Date(this.now() + this.deps.refreshTokenTtlDays * 86_400_000),
     })
     return { user: toPublicUser(user), accessToken, refreshToken }
   }
