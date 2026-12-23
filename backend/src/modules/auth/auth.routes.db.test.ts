@@ -15,23 +15,21 @@ runDbTests('auth api', () => {
   let pool: Pool
   let app: Express
   const accessSecret = 'a'.repeat(40)
+  // the limits are high here, the one test about limiting builds its own app
+  const authConfig = {
+    secret: accessSecret,
+    accessTokenTtl: '15m',
+    refreshTokenTtlDays: 7,
+    bcryptCost: 4,
+    cookieSecure: false,
+    clientOrigin: 'http://localhost:5173',
+    rateLimitAuthMax: 1000,
+    rateLimitMax: 1000,
+  }
 
   before(async () => {
     pool = await prepareTestDatabase()
-    app = createApp({
-      logger: pino({ level: 'silent' }),
-      db: pool,
-      auth: {
-        secret: accessSecret,
-        accessTokenTtl: '15m',
-        refreshTokenTtlDays: 7,
-        bcryptCost: 4,
-        cookieSecure: false,
-        clientOrigin: 'http://localhost:5173',
-        rateLimitAuthMax: 1000,
-        rateLimitMax: 1000,
-      },
-    })
+    app = createApp({ logger: pino({ level: 'silent' }), db: pool, auth: authConfig })
   })
 
   beforeEach(async () => {
@@ -56,6 +54,50 @@ runDbTests('auth api', () => {
   function refreshCookieValue(res: request.Response): string {
     return extractRefreshCookie(res).split(';')[0]?.split('=')[1] ?? ''
   }
+
+  it('limits repeated password attempts from one address', async () => {
+    await request(app).post('/api/auth/signup').send(signUpBody)
+    const strict = createApp({
+      logger: pino({ level: 'silent' }),
+      db: pool,
+      auth: { ...authConfig, rateLimitAuthMax: 3 },
+    })
+
+    const statuses: number[] = []
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const res = await request(strict)
+        .post('/api/auth/login')
+        .send({ email: 'amina@example.com', password: 'wrong password' })
+      statuses.push(res.status)
+    }
+
+    expect(statuses).to.deep.equal([401, 401, 401, 429])
+  })
+
+  it('does not let session refreshes use up the login budget', async () => {
+    const strict = createApp({
+      logger: pino({ level: 'silent' }),
+      db: pool,
+      auth: { ...authConfig, rateLimitAuthMax: 3 },
+    })
+    const signup = await request(strict).post('/api/auth/signup').send(signUpBody)
+
+    // more refreshes than the password limit allows, each with the rotated cookie
+    let cookie = refreshCookieValue(signup)
+    const refreshStatuses: number[] = []
+    for (let round = 0; round < 5; round += 1) {
+      const res = await request(strict).post('/api/auth/refresh').set('Cookie', `refresh_token=${cookie}`)
+      refreshStatuses.push(res.status)
+      cookie = refreshCookieValue(res)
+    }
+
+    const login = await request(strict)
+      .post('/api/auth/login')
+      .send({ email: 'amina@example.com', password: 'long enough password' })
+
+    expect(refreshStatuses).to.deep.equal([200, 200, 200, 200, 200])
+    expect(login.status).to.equal(200)
+  })
 
   it('signs up, sets an httpOnly refresh cookie and returns tokens', async () => {
     const res = await request(app).post('/api/auth/signup').send(signUpBody)
